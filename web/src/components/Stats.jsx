@@ -12,17 +12,39 @@ export default function Stats({ session, week }) {
   const [weekly, setWeekly] = useState([])     // weekly_standings rows
   const me = session.user.id
 
+  // Supabase caps any single query at 1000 rows. A season of pick_results
+  // is players x games and blows past that by midseason, silently dropping
+  // whoever lands after the cap. Page through in 1000-row chunks instead.
+  async function fetchAll(buildQuery) {
+    const page = 1000
+    let from = 0
+    let all = []
+    for (;;) {
+      const { data, error } = await buildQuery().range(from, from + page - 1)
+      if (error || !data) break
+      all = all.concat(data)
+      if (data.length < page) break
+      from += page
+    }
+    return all
+  }
+
   useEffect(() => {
     async function load() {
-      const [{ data: g }, { data: r }, { data: w }] = await Promise.all([
-        supabase.from('games').select('*').eq('season', SEASON)
-          .eq('game_type', 'REG').order('kickoff'),
-        supabase.from('pick_results').select('*').eq('season', SEASON),
-        supabase.from('weekly_standings').select('*').eq('season', SEASON),
+      const [g, r, w] = await Promise.all([
+        fetchAll(() =>
+          supabase.from('games').select('*').eq('season', SEASON)
+            .eq('game_type', 'REG').order('kickoff')),
+        fetchAll(() =>
+          supabase.from('pick_results').select('*').eq('season', SEASON)
+            .order('game_id').order('user_id')),
+        fetchAll(() =>
+          supabase.from('weekly_standings').select('*').eq('season', SEASON)
+            .order('week').order('user_id')),
       ])
-      setGames(g ?? [])
-      setResults(r ?? [])
-      setWeekly(w ?? [])
+      setGames(g)
+      setResults(r)
+      setWeekly(w)
     }
     load()
     const t = setInterval(load, 60_000)
